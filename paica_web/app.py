@@ -24,6 +24,7 @@ ESTILOS = ["Blonde Ale", "Amber Ale", "Stout"]
 TARIFA_ICE = 1.56
 ABV = 0.06
 ZONA_ECUADOR = ZoneInfo("America/Guayaquil")
+SERVICIOS_EVENTO = ["Enfriamiento", "Barra", "Vasos", "Servicio", "Dispensación"]
 
 
 def ahora_ecuador() -> datetime:
@@ -141,7 +142,18 @@ def calcular_proforma(
     }
 
 
-def crear_pdf(numero, cliente, ruc, celular, correo, ciudad, calculo) -> bytes:
+def crear_pdf(
+    numero,
+    cliente,
+    ruc,
+    celular,
+    correo,
+    ciudad,
+    calculo,
+    generado_por="",
+    servicios=None,
+    observaciones="",
+) -> bytes:
     ahora = ahora_ecuador()
     fecha = ahora.strftime("%d/%m/%Y")
     hora = ahora.strftime("%H:%M")
@@ -185,6 +197,7 @@ def crear_pdf(numero, cliente, ruc, celular, correo, ciudad, calculo) -> bytes:
                 f"Vigencia: 3 días (hasta {valida})  |  "
                 "Pago: Transferencia  |  Entrega: 24 a 48 horas"
             ],
+            [f"Elaborado por: {generado_por or '-'}"],
         ],
         colWidths=[7.45 * inch],
     )
@@ -294,6 +307,57 @@ def crear_pdf(numero, cliente, ruc, celular, correo, ciudad, calculo) -> bytes:
         )
     )
     elementos.append(tabla_totales)
+
+    servicios = servicios or []
+    if servicios or observaciones:
+        estilo_obs = ParagraphStyle(
+            "Observaciones", parent=estilos["Normal"], fontSize=9, leading=13
+        )
+        contenido = []
+        if servicios:
+            contenido.append(
+                Paragraph(
+                    "El precio incluye el servicio completo para su evento:",
+                    estilo_obs,
+                )
+            )
+            for servicio in servicios:
+                contenido.append(
+                    Paragraph(
+                        f'<font color="#E8A317">&bull;</font>&nbsp;&nbsp;{servicio}',
+                        estilo_obs,
+                    )
+                )
+        if observaciones:
+            if contenido:
+                contenido.append(Spacer(1, 4))
+            texto = (
+                observaciones.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+                .replace("\n", "<br/>")
+            )
+            contenido.append(Paragraph(texto, estilo_obs))
+
+        tabla_obs = Table(
+            [["OBSERVACIONES"], [contenido]], colWidths=[7.45 * inch]
+        )
+        tabla_obs.setStyle(
+            TableStyle(
+                [
+                    ("BACKGROUND", (0, 0), (-1, 0), colors.black),
+                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                    ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                    ("FONTSIZE", (0, 0), (-1, 0), 9),
+                    ("BOX", (0, 0), (-1, -1), 0.6, colors.grey),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                    ("TOPPADDING", (0, 0), (-1, -1), 5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ]
+            )
+        )
+        elementos.extend([Spacer(1, 16), tabla_obs])
+
     documento.build(elementos)
     memoria.seek(0)
     return memoria.getvalue()
@@ -341,6 +405,8 @@ st.markdown(
 )
 
 with st.form("formulario_proforma"):
+    generado_por = st.text_input("Elaborado por *", placeholder="Su nombre")
+
     st.subheader("1. Datos del cliente")
     columna_1, columna_2 = st.columns(2)
     with columna_1:
@@ -453,12 +519,27 @@ with st.form("formulario_proforma"):
                     )
                 )
 
+    st.subheader("4. Observaciones")
+    st.caption("Marque lo que incluye el servicio para el evento.")
+    columnas_servicios = st.columns(len(SERVICIOS_EVENTO))
+    servicios = []
+    for indice, servicio in enumerate(SERVICIOS_EVENTO):
+        with columnas_servicios[indice]:
+            if st.checkbox(servicio, key=f"servicio_{indice}"):
+                servicios.append(servicio)
+    observaciones = st.text_area(
+        "Otras observaciones (opcional)",
+        placeholder="Ej.: Servicio de 4 horas, incluye 200 vasos.",
+    )
+
     generar = st.form_submit_button(
         "GENERAR PROFORMA PDF", type="primary", use_container_width=True
     )
 
 if generar:
-    if not cliente.strip():
+    if not generado_por.strip():
+        st.error("Ingrese quién elabora la proforma.")
+    elif not cliente.strip():
         st.error("Ingrese el nombre del cliente.")
     else:
         resultado = calcular_proforma(
@@ -485,6 +566,9 @@ if generar:
                 correo=correo.strip(),
                 ciudad=ciudad.strip(),
                 calculo=resultado,
+                generado_por=generado_por.strip(),
+                servicios=servicios,
+                observaciones=observaciones.strip(),
             )
             st.session_state["ultima_proforma"] = {
                 "numero": numero,
