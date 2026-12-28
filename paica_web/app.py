@@ -231,31 +231,15 @@ def crear_pdf(
     )
     elementos = []
 
-    # Encabezado: logo a la izquierda y datos de la cervecería a la derecha
-    datos_empresa = [
-        Paragraph("CERVECERÍA ARTESANAL PAICA", estilo_titulo),
-        Paragraph("Guano - Ecuador", estilo_izquierda),
-        Paragraph("Email: paicabeer2022@gmail.com", estilo_izquierda),
-    ]
+    # Logo horizontal arriba, del mismo tamaño que el anterior
     if LOGO_PATH.exists():
         logo = Image(str(LOGO_PATH))
-        ancho_logo = 1.45 * inch
+        ancho_logo = 5.6 * inch  # ancho del logo en el PDF
         logo.drawHeight = ancho_logo * logo.imageHeight / logo.imageWidth
         logo.drawWidth = ancho_logo
-        encabezado = Table(
-            [[logo, datos_empresa]], colWidths=[1.65 * inch, 5.8 * inch]
-        )
-    else:
-        encabezado = Table([[datos_empresa]], colWidths=[7.45 * inch])
-    encabezado.setStyle(
-        TableStyle(
-            [
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (0, 0), 0),
-            ]
-        )
-    )
-    elementos.extend([encabezado, Spacer(1, 10)])
+        logo.hAlign = "CENTER"
+        elementos.append(logo)
+        elementos.append(Spacer(1, 8))
 
     cabecera = Table(
         [
@@ -275,12 +259,19 @@ def crear_pdf(
                 ("ALIGN", (0, 0), (-1, -1), "CENTER"),
                 ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
                 ("FONTSIZE", (0, 0), (-1, -1), 8),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
             ]
         )
     )
     elementos.extend([cabecera, Spacer(1, 12)])
+
+    elementos.append(Paragraph("CERVECERÍA ARTESANAL PAICA", estilo_titulo))
+    elementos.append(Paragraph("Guano - Ecuador", estilo_izquierda))
+    elementos.append(
+        Paragraph("Email: paicabeer2022@gmail.com", estilo_izquierda)
+    )
+    elementos.append(Spacer(1, 10))
 
     datos_cliente = [
         ["Cliente:", cliente],
@@ -384,8 +375,8 @@ def crear_pdf(
                 ("FONTNAME", (0, -1), (1, -1), "Helvetica-Bold"),
                 ("BACKGROUND", (0, -1), (1, -1), colors.HexColor("#F2D27C")),
                 ("FONTSIZE", (0, 0), (-1, -1), 8.5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
             ]
         )
     )
@@ -404,13 +395,10 @@ def crear_pdf(
                     estilo_obs,
                 )
             )
-            for servicio in servicios:
-                contenido.append(
-                    Paragraph(
-                        f'<font color="#E8A317">&bull;</font>&nbsp;&nbsp;{servicio}',
-                        estilo_obs,
-                    )
-                )
+            # Todos los servicios en una sola línea para ahorrar espacio
+            vineta = '&nbsp;&nbsp;<font color="#E8A317">&bull;</font>&nbsp;&nbsp;'
+            lista = vineta + vineta.join(servicios)
+            contenido.append(Paragraph(lista, estilo_obs))
         if observaciones:
             if contenido:
                 contenido.append(Spacer(1, 4))
@@ -439,7 +427,7 @@ def crear_pdf(
                 ]
             )
         )
-        elementos.extend([Spacer(1, 16), tabla_obs])
+        elementos.extend([Spacer(1, 12), tabla_obs])
 
     documento.build(elementos)
     memoria.seek(0)
@@ -481,7 +469,7 @@ st.markdown(
 )
 
 if LOGO_PATH.exists():
-    st.image(str(LOGO_PATH), width=220)
+    st.image(str(LOGO_PATH), width=500)
 
 st.title("Generador de proformas")
 st.markdown(
