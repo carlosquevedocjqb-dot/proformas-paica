@@ -18,17 +18,49 @@ from reportlab.platypus import (
 )
 
 
+# ---------------------------------------------------------------
+# DATOS GENERALES (aquí se cambian los valores fijos)
+# ---------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent
 LOGO_PATH = BASE_DIR / "logo.png"
 ESTILOS = ["Blonde Ale", "Amber Ale", "Stout"]
-TARIFA_ICE = 1.56
-ABV = 0.06
+ABV = 0.06  # grado alcohólico de la cerveza (6 %)
 ZONA_ECUADOR = ZoneInfo("America/Guayaquil")
 SERVICIOS_EVENTO = ["Enfriamiento", "Barra", "Vasos", "Servicio", "Dispensación"]
+
+# Tarifa específica del ICE para cerveza artesanal ($ por litro de alcohol puro).
+# Cada diciembre el SRI publica la tarifa del año siguiente: solo hay que
+# agregar una línea nueva aquí con el año y el valor.
+TARIFAS_ICE = {
+    2026: 1.56,
+    2027: 1.59,  # Resolución SRI NAC-DGERCGC26-00000043
+}
+
+# Presentaciones: (nombre, litros por unidad, unidad)
+PRESENTACIONES = [
+    ("Botella 300 ml", 0.30, "bot."),
+    ("Botella 500 ml", 0.50, "bot."),
+    ("Barril", 1.00, "L"),
+]
+
+# Tipos de descuento por producto
+SIN_DESCUENTO = "Sin descuento"
+DESC_UNIDADES = "Unidades gratis"  # botellas gratis o litros gratis
+DESC_PORCENTAJE = "Porcentaje (%)"
+TIPOS_DESCUENTO = [SIN_DESCUENTO, DESC_UNIDADES, DESC_PORCENTAJE]
 
 
 def ahora_ecuador() -> datetime:
     return datetime.now(ZONA_ECUADOR)
+
+
+def tarifa_ice_vigente() -> float:
+    """Devuelve la tarifa del ICE del año actual (o la última conocida)."""
+    anio = ahora_ecuador().year
+    anios_conocidos = [a for a in TARIFAS_ICE if a <= anio]
+    if anios_conocidos:
+        return TARIFAS_ICE[max(anios_conocidos)]
+    return TARIFAS_ICE[min(TARIFAS_ICE)]
 
 
 def numero_proforma() -> str:
@@ -41,85 +73,94 @@ def dinero(valor: float) -> str:
     return f"${valor:,.2f}"
 
 
+def numero_bonito(valor: float) -> str:
+    """Muestra 36 en vez de 36.00, y 10.5 si tiene decimales."""
+    if float(valor).is_integer():
+        return str(int(valor))
+    return f"{valor:.2f}"
+
+
+# ---------------------------------------------------------------
+# CÁLCULO DE LA PROFORMA
+# ---------------------------------------------------------------
 def calcular_proforma(
     precios,
     cantidades,
-    descuentos_300,
-    descuentos_500,
-    litros_cortesia,
+    tipos_descuento,
+    valores_descuento,
     incluir_ice,
     incluir_iva,
     descuento_general,
     transporte,
 ):
+    tarifa_ice = tarifa_ice_vigente() if incluir_ice else 0.0
+
     filas = []
     subtotal_productos = 0.0
     total_descuento_lineas = 0.0
     total_ice = 0.0
+    totales_cantidad = [0.0, 0.0, 0.0]  # 300 ml, 500 ml, litros de barril
+    litros_totales = 0.0
 
-    for fila in range(2):
-        nombre = "Botella 300ml" if fila == 0 else "Botella 500ml"
-        volumen = 0.30 if fila == 0 else 0.50
-        ice_unitario = volumen * ABV * TARIFA_ICE if incluir_ice else 0.0
-        descuentos = descuentos_300 if fila == 0 else descuentos_500
-        precio = float(precios[fila])
+    for p, (nombre, litros_unidad, unidad) in enumerate(PRESENTACIONES):
+        precio = float(precios[p])
 
-        for indice, estilo in enumerate(ESTILOS):
-            cantidad = int(cantidades[fila][indice])
-            descuento_unidades = int(descuentos[indice])
-            if cantidad <= 0 and descuento_unidades == 0:
+        for e, estilo in enumerate(ESTILOS):
+            cantidad = float(cantidades[p][e])
+            if cantidad <= 0:
                 continue
 
+            # Precio sin descuento
             bruto = cantidad * precio
-            descuento_fila = descuento_unidades * precio
-            ice_fila = cantidad * ice_unitario
+
+            # Descuento de esta línea
+            tipo = tipos_descuento[p][e]
+            valor = float(valores_descuento[p][e])
+            if tipo == DESC_UNIDADES and valor > 0:
+                gratis = min(valor, cantidad)  # no puede regalar más de lo vendido
+                descuento_fila = gratis * precio
+                texto_descuento = (
+                    f"-{numero_bonito(gratis)} {unidad} (-{dinero(descuento_fila)})"
+                )
+            elif tipo == DESC_PORCENTAJE and valor > 0:
+                porcentaje = min(valor, 100)
+                descuento_fila = bruto * porcentaje / 100
+                texto_descuento = (
+                    f"-{numero_bonito(porcentaje)}% (-{dinero(descuento_fila)})"
+                )
+            else:
+                descuento_fila = 0.0
+                texto_descuento = "-"
+
+            # ICE = litros de cerveza x grado alcohólico x tarifa
+            litros_cerveza = cantidad * litros_unidad
+            ice_fila = litros_cerveza * ABV * tarifa_ice
+
             subtotal_fila = bruto - descuento_fila + ice_fila
 
             subtotal_productos += bruto
             total_descuento_lineas += descuento_fila
             total_ice += ice_fila
+            totales_cantidad[p] += cantidad
+            litros_totales += litros_cerveza
+
+            if unidad == "L":
+                texto_cantidad = f"{litros_cerveza:.2f} L"
+                texto_precio = f"{dinero(precio)}/L"
+            else:
+                texto_cantidad = numero_bonito(cantidad)
+                texto_precio = dinero(precio)
 
             filas.append(
                 [
                     f"{nombre} - {estilo}",
-                    str(cantidad),
-                    dinero(precio),
-                    f"-{descuento_unidades} u. (-{dinero(descuento_fila)})",
+                    texto_cantidad,
+                    texto_precio,
+                    texto_descuento,
                     dinero(ice_fila),
                     dinero(subtotal_fila),
                 ]
             )
-
-    precio_litro = float(precios[2])
-    ice_litro = ABV * TARIFA_ICE if incluir_ice else 0.0
-    cortesia_disponible = float(litros_cortesia)
-
-    for indice, estilo in enumerate(ESTILOS):
-        litros = float(cantidades[2][indice])
-        if litros <= 0:
-            continue
-
-        litros_gratis = min(cortesia_disponible, litros)
-        cortesia_disponible -= litros_gratis
-        bruto = litros * precio_litro
-        descuento_fila = litros_gratis * precio_litro
-        ice_fila = litros * ice_litro
-        subtotal_fila = bruto - descuento_fila + ice_fila
-
-        subtotal_productos += bruto
-        total_descuento_lineas += descuento_fila
-        total_ice += ice_fila
-
-        filas.append(
-            [
-                f"Barril - {estilo}",
-                f"{litros:.2f} L",
-                f"{dinero(precio_litro)}/L",
-                f"-{litros_gratis:.2f} L (-{dinero(descuento_fila)})",
-                dinero(ice_fila),
-                dinero(subtotal_fila),
-            ]
-        )
 
     subtotal_neto = subtotal_productos - total_descuento_lineas + total_ice
     descuento_general_valor = subtotal_neto * (float(descuento_general) / 100)
@@ -132,6 +173,7 @@ def calcular_proforma(
         "subtotal_productos": subtotal_productos,
         "descuento_lineas": total_descuento_lineas,
         "total_ice": total_ice,
+        "tarifa_ice": tarifa_ice,
         "subtotal_neto": subtotal_neto,
         "descuento_general_pct": float(descuento_general),
         "descuento_general": descuento_general_valor,
@@ -139,9 +181,16 @@ def calcular_proforma(
         "iva": iva,
         "transporte": float(transporte),
         "total": total,
+        "botellas_300": totales_cantidad[0],
+        "botellas_500": totales_cantidad[1],
+        "litros_barril": totales_cantidad[2],
+        "litros_totales": litros_totales,
     }
 
 
+# ---------------------------------------------------------------
+# PDF
+# ---------------------------------------------------------------
 def crear_pdf(
     numero,
     cliente,
@@ -175,20 +224,38 @@ def crear_pdf(
     estilo_titulo = ParagraphStyle(
         "Titulo",
         parent=estilos["Normal"],
-        fontSize=14,
+        fontSize=15,
+        leading=19,
         fontName="Helvetica-Bold",
-        spaceAfter=8,
+        spaceAfter=4,
     )
     elementos = []
 
+    # Encabezado: logo a la izquierda y datos de la cervecería a la derecha
+    datos_empresa = [
+        Paragraph("CERVECERÍA ARTESANAL PAICA", estilo_titulo),
+        Paragraph("Guano - Ecuador", estilo_izquierda),
+        Paragraph("Email: paicabeer2022@gmail.com", estilo_izquierda),
+    ]
     if LOGO_PATH.exists():
         logo = Image(str(LOGO_PATH))
-        ancho_logo = 3.8 * inch
+        ancho_logo = 1.45 * inch
         logo.drawHeight = ancho_logo * logo.imageHeight / logo.imageWidth
         logo.drawWidth = ancho_logo
-        logo.hAlign = "LEFT"
-        elementos.append(logo)
-        elementos.append(Spacer(1, 4))
+        encabezado = Table(
+            [[logo, datos_empresa]], colWidths=[1.65 * inch, 5.8 * inch]
+        )
+    else:
+        encabezado = Table([[datos_empresa]], colWidths=[7.45 * inch])
+    encabezado.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LEFTPADDING", (0, 0), (0, 0), 0),
+            ]
+        )
+    )
+    elementos.extend([encabezado, Spacer(1, 10)])
 
     cabecera = Table(
         [
@@ -215,13 +282,6 @@ def crear_pdf(
     )
     elementos.extend([cabecera, Spacer(1, 12)])
 
-    elementos.append(Paragraph("CERVECERÍA ARTESANAL PAICA", estilo_titulo))
-    elementos.append(Paragraph("Guano - Ecuador", estilo_izquierda))
-    elementos.append(
-        Paragraph("Email: paicabeer2022@gmail.com", estilo_izquierda)
-    )
-    elementos.append(Spacer(1, 10))
-
     datos_cliente = [
         ["Cliente:", cliente],
         ["RUC/Cédula:", ruc or "-"],
@@ -244,18 +304,18 @@ def crear_pdf(
     elementos.extend([tabla_cliente, Spacer(1, 12)])
 
     datos_productos = [
-        ["Producto", "Cantidad/L", "P. Unit/L", "Descuento", "ICE", "Subtotal"]
+        ["Producto", "Cantidad", "P. Unit", "Descuento", "ICE", "Subtotal"]
     ] + calculo["filas"]
     tabla_productos = Table(
         datos_productos,
         repeatRows=1,
         colWidths=[
-            1.65 * inch,
-            0.72 * inch,
+            1.85 * inch,
             0.75 * inch,
-            1.55 * inch,
-            0.78 * inch,
-            0.9 * inch,
+            0.8 * inch,
+            1.75 * inch,
+            0.95 * inch,
+            1.35 * inch,
         ],
     )
     tabla_productos.setStyle(
@@ -274,7 +334,30 @@ def crear_pdf(
             ]
         )
     )
-    elementos.extend([tabla_productos, Spacer(1, 10)])
+    elementos.extend([tabla_productos, Spacer(1, 6)])
+
+    # Resumen de cantidades vendidas
+    resumen = (
+        f"Botellas 300 ml: {numero_bonito(calculo['botellas_300'])}   |   "
+        f"Botellas 500 ml: {numero_bonito(calculo['botellas_500'])}   |   "
+        f"Barriles: {calculo['litros_barril']:.2f} L   |   "
+        f"Volumen total: {calculo['litros_totales']:.2f} L"
+    )
+    tabla_resumen = Table([[resumen]], colWidths=[7.45 * inch])
+    tabla_resumen.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#FFF4DB")),
+                ("BOX", (0, 0), (-1, -1), 0.4, colors.grey),
+                ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 8),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    elementos.extend([tabla_resumen, Spacer(1, 10)])
 
     totales = [
         ["Subtotal productos:", dinero(calculo["subtotal_productos"])],
@@ -363,6 +446,9 @@ def crear_pdf(
     return memoria.getvalue()
 
 
+# ---------------------------------------------------------------
+# PANTALLA DE LA APP
+# ---------------------------------------------------------------
 st.set_page_config(
     page_title="Proformas PAICA",
     page_icon="🍺",
@@ -395,7 +481,7 @@ st.markdown(
 )
 
 if LOGO_PATH.exists():
-    st.image(str(LOGO_PATH), width=500)
+    st.image(str(LOGO_PATH), width=220)
 
 st.title("Generador de proformas")
 st.markdown(
@@ -403,6 +489,28 @@ st.markdown(
     "desde su celular o computadora.</div>",
     unsafe_allow_html=True,
 )
+
+# Explicación del ICE (siempre visible arriba del formulario)
+tarifa_actual = tarifa_ice_vigente()
+with st.expander(f"¿Cómo se calcula el ICE? (tarifa vigente: ${tarifa_actual:.2f})"):
+    st.markdown(
+        f"""
+**ICE = Litros de cerveza × Grado alcohólico × Tarifa específica**
+
+- **Litros de cerveza:** botellas × 0.30 L, botellas × 0.50 L o litros de barril.
+- **Grado alcohólico:** {ABV * 100:.0f} % → se usa {ABV}
+- **Tarifa específica (cerveza artesanal, {ahora_ecuador().year}):**
+  ${tarifa_actual:.2f} por litro de alcohol puro (SRI).
+
+**Ejemplos con la tarifa actual:**
+- 1 botella de 300 ml: 0.30 × {ABV} × {tarifa_actual:.2f} = **${0.30 * ABV * tarifa_actual:.4f}**
+- 1 botella de 500 ml: 0.50 × {ABV} × {tarifa_actual:.2f} = **${0.50 * ABV * tarifa_actual:.4f}**
+- 1 litro de barril: 1 × {ABV} × {tarifa_actual:.2f} = **${ABV * tarifa_actual:.4f}**
+- Barril de 36 L: 36 × {ABV} × {tarifa_actual:.2f} = **${36 * ABV * tarifa_actual:.2f}**
+
+El ICE se calcula sobre todo el volumen entregado, incluidas las unidades gratis.
+"""
+    )
 
 with st.form("formulario_proforma"):
     generado_por = st.text_input("Elaborado por *", placeholder="Su nombre")
@@ -420,104 +528,85 @@ with st.form("formulario_proforma"):
             "Transporte ($)", min_value=0.0, value=0.0, step=0.50, format="%.2f"
         )
 
-    st.subheader("2. Productos")
-    st.caption("Ingrese el precio y la cantidad de cada estilo.")
+    st.subheader("2. Productos y descuentos")
+    st.caption(
+        "Ingrese el precio, la cantidad de cada estilo y, si aplica, su descuento: "
+        "unidades gratis (botellas o litros) o porcentaje."
+    )
 
-    nombres_productos = ["Botella 300 ml", "Botella 500 ml", "Barriles"]
     precios = []
     cantidades = []
+    tipos_descuento = []
+    valores_descuento = []
 
-    for indice, producto in enumerate(nombres_productos):
-        with st.expander(producto, expanded=indice == 0):
-            etiqueta_precio = (
-                "Precio unitario ($)" if indice < 2 else "Precio por litro ($)"
-            )
+    for p, (producto, litros_unidad, unidad) in enumerate(PRESENTACIONES):
+        es_barril = unidad == "L"
+        with st.expander(producto, expanded=p == 0):
             precio = st.number_input(
-                etiqueta_precio,
+                "Precio por litro ($)" if es_barril else "Precio unitario ($)",
                 min_value=0.0,
                 value=0.0,
                 step=0.05,
                 format="%.2f",
-                key=f"precio_{indice}",
+                key=f"precio_{p}",
             )
             precios.append(precio)
+
             columnas = st.columns(3)
             fila_cantidades = []
-            for estilo_indice, estilo in enumerate(ESTILOS):
-                with columnas[estilo_indice]:
-                    if indice < 2:
-                        cantidad = st.number_input(
-                            estilo,
-                            min_value=0,
-                            value=0,
-                            step=1,
-                            key=f"cantidad_{indice}_{estilo_indice}",
-                        )
-                    else:
-                        cantidad = st.number_input(
-                            f"{estilo} (L)",
-                            min_value=0.0,
-                            value=0.0,
-                            step=1.0,
-                            format="%.2f",
-                            key=f"cantidad_{indice}_{estilo_indice}",
-                        )
+            fila_tipos = []
+            fila_valores = []
+            for e, estilo in enumerate(ESTILOS):
+                with columnas[e]:
+                    st.markdown(f"**{estilo}**")
+                    cantidad = st.number_input(
+                        "Litros" if es_barril else "Botellas",
+                        min_value=0.0,
+                        value=0.0,
+                        step=1.0,
+                        format="%.2f" if es_barril else "%.0f",
+                        key=f"cantidad_{p}_{e}",
+                    )
+                    tipo = st.selectbox(
+                        "Descuento",
+                        TIPOS_DESCUENTO,
+                        format_func=lambda t, barril=es_barril: (
+                            ("Litros gratis" if barril else "Botellas gratis")
+                            if t == DESC_UNIDADES
+                            else t
+                        ),
+                        key=f"tipo_desc_{p}_{e}",
+                    )
+                    valor = st.number_input(
+                        "Valor del descuento",
+                        min_value=0.0,
+                        value=0.0,
+                        step=1.0,
+                        format="%.2f",
+                        key=f"valor_desc_{p}_{e}",
+                        help="Litros o botellas gratis, o el % de descuento.",
+                    )
                     fila_cantidades.append(cantidad)
+                    fila_tipos.append(tipo)
+                    fila_valores.append(valor)
             cantidades.append(fila_cantidades)
+            tipos_descuento.append(fila_tipos)
+            valores_descuento.append(fila_valores)
 
-    st.subheader("3. Descuentos e impuestos")
+    st.subheader("3. Descuento general e impuestos")
     col_opciones_1, col_opciones_2 = st.columns(2)
     with col_opciones_1:
         incluir_iva = st.checkbox("Incluir IVA (15%)", value=True)
         incluir_ice = st.checkbox("Sumar ICE al costo", value=True)
     with col_opciones_2:
         descuento_general = st.number_input(
-            "Descuento general (%)",
+            "Descuento general sobre toda la proforma (%)",
             min_value=0.0,
             max_value=100.0,
             value=0.0,
             step=0.5,
             format="%.2f",
         )
-        litros_cortesia = st.number_input(
-            "Cortesía en barriles (litros gratis)",
-            min_value=0.0,
-            value=0.0,
-            step=1.0,
-            format="%.2f",
-        )
-
-    with st.expander("Descuentos en botellas por estilo"):
-        st.caption("Cantidad de unidades que se descuentan en cada estilo.")
-        st.markdown("**Botellas de 300 ml**")
-        columnas_300 = st.columns(3)
-        descuentos_300 = []
-        for indice, estilo in enumerate(ESTILOS):
-            with columnas_300[indice]:
-                descuentos_300.append(
-                    st.number_input(
-                        estilo,
-                        min_value=0,
-                        value=0,
-                        step=1,
-                        key=f"desc_300_{indice}",
-                    )
-                )
-
-        st.markdown("**Botellas de 500 ml**")
-        columnas_500 = st.columns(3)
-        descuentos_500 = []
-        for indice, estilo in enumerate(ESTILOS):
-            with columnas_500[indice]:
-                descuentos_500.append(
-                    st.number_input(
-                        estilo,
-                        min_value=0,
-                        value=0,
-                        step=1,
-                        key=f"desc_500_{indice}",
-                    )
-                )
 
     st.subheader("4. Observaciones")
     st.caption("Marque lo que incluye el servicio para el evento.")
@@ -545,9 +634,8 @@ if generar:
         resultado = calcular_proforma(
             precios=precios,
             cantidades=cantidades,
-            descuentos_300=descuentos_300,
-            descuentos_500=descuentos_500,
-            litros_cortesia=litros_cortesia,
+            tipos_descuento=tipos_descuento,
+            valores_descuento=valores_descuento,
             incluir_ice=incluir_ice,
             incluir_iva=incluir_iva,
             descuento_general=descuento_general,
@@ -578,13 +666,21 @@ if generar:
 
 if "ultima_proforma" in st.session_state:
     proforma = st.session_state["ultima_proforma"]
+    r = proforma["resultado"]
     st.success(f"Proforma {proforma['numero']} generada correctamente.")
-    col_total, col_base, col_iva = st.columns(3)
-    col_total.metric("Total a pagar", dinero(proforma["resultado"]["total"]))
-    col_base.metric(
-        "Base imponible", dinero(proforma["resultado"]["base_imponible"])
-    )
-    col_iva.metric("IVA", dinero(proforma["resultado"]["iva"]))
+
+    col_total, col_base, col_iva, col_ice = st.columns(4)
+    col_total.metric("Total a pagar", dinero(r["total"]))
+    col_base.metric("Base imponible", dinero(r["base_imponible"]))
+    col_iva.metric("IVA", dinero(r["iva"]))
+    col_ice.metric("ICE", dinero(r["total_ice"]))
+
+    col_300, col_500, col_barril, col_litros = st.columns(4)
+    col_300.metric("Botellas 300 ml", numero_bonito(r["botellas_300"]))
+    col_500.metric("Botellas 500 ml", numero_bonito(r["botellas_500"]))
+    col_barril.metric("Barriles (L)", f"{r['litros_barril']:.2f}")
+    col_litros.metric("Volumen total (L)", f"{r['litros_totales']:.2f}")
+
     st.download_button(
         "DESCARGAR PROFORMA PDF",
         data=proforma["pdf"],
